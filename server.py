@@ -21,6 +21,7 @@ import secrets
 from contextlib import contextmanager
 
 from face_swap import load_inswapper, swap_faces_insightface
+from beauty_rank import rank_face
 
 try:
     import fcntl
@@ -130,6 +131,16 @@ def daily_history_file(day):
 
 
 def append_history(item, day):
+    # Both the sync and queue formats contain face dictionaries. Keep ranking
+    # in the recognition response only, without modifying the returned result.
+    item = dict(item)
+    for field in ("faces", "details"):
+        if field in item:
+            item[field] = [
+                {k: v for k, v in face.items() if k != "beauty_rank"}
+                if isinstance(face, dict) else face
+                for face in item[field]
+            ]
     with history_lock:
         with file_lock(HISTORY_LOCK_FILE):
             history_path = daily_history_file(day)
@@ -799,7 +810,8 @@ def resize_for_longest_edge(img, max_dim):
 
 def load_insightface():
     from insightface.app import FaceAnalysis
-    app = FaceAnalysis(name="buffalo_l", providers=["CPUExecutionProvider"])
+    app = FaceAnalysis(name="buffalo_l", providers=["CPUExecutionProvider"],
+                       allowed_modules=["detection", "recognition", "genderage"])
     app.prepare(ctx_id=0, det_size=(INSIGHTFACE_DET_SIZE, INSIGHTFACE_DET_SIZE))
     return app
 
@@ -1056,6 +1068,10 @@ def recognize_insightface(
                 "bbox": bbox,
             }
         )
+        if not easter_egg_triggered:
+            rank = rank_face(img_raw, face, insightface_app)
+            if rank is not None:
+                result["beauty_rank"] = rank
         results.append(result)
     return results
 
