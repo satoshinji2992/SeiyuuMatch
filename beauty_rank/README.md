@@ -16,3 +16,7 @@ python beauty_rank/export_vit.py /path/to/model.safetensors beauty_rank/beauty-i
 python -m beauty_rank.prepare /path/to/manifest.csv /path/to/crops
 python -m unittest beauty_rank.test_rank
 ```
+
+合照按每张脸单独处理。先在原始识别帧上检查人脸框、检测置信度和对齐后五官区域的局部细节。短边不足 52 像素、检测分低于 0.55 或细节不足时返回 `status: low_quality`，不返回百分位。阈值用于拒绝低质量输入，不能识别所有运动模糊、噪点和遮挡。
+
+在线先用原图关键点对齐，再将每张人脸单独放到 352 像素方图上模拟 JPEG 10 的历史压缩。历史裁剪已经过存档压缩，不重复执行这一步。两条路径进入 ViT 前统一缩至 80×80，做轻度低通滤波再恢复模型输入尺寸。该流程不改变声优匹配、上传文件或历史照片。修改 `normalize_detail` 后需要重建全量直方图，同步发布代码和基准文件。

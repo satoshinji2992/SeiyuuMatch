@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 import server
-from . import ROOT, _TARGET, align, percentile, rank_face, ranking_frame
+from . import ROOT, _TARGET, align, percentile, rank_face, live_crop, normalize_detail
 from .prepare import aggregate, score_rows
 
 
@@ -33,8 +33,8 @@ class RankTests(unittest.TestCase):
             self.assertEqual(list(score_rows(rows, ROOT, None)), [1., 1., 1.])
 
     def test_inference(self):
-        im = np.full((224, 224, 3), 127, dtype=np.uint8)
-        face = SimpleNamespace(kps=_TARGET, bbox=[24, 32, 200, 218])
+        im = np.random.default_rng(11).integers(0, 256, (224, 224, 3), dtype=np.uint8)
+        face = SimpleNamespace(kps=_TARGET, det_score=0.9, bbox=[24, 32, 200, 218])
         self.assertTrue(np.array_equal(align(im, _TARGET), im))
         self.assertIsNone(align(im, np.zeros((5, 2))))
         fake = SimpleNamespace(run=lambda *_: [np.array([[1., 0.]])])
@@ -45,32 +45,45 @@ class RankTests(unittest.TestCase):
         with patch.dict(os.environ, BEAUTY_RANK_ENABLED="0"):
             self.assertIsNone(rank_face(im, face))
 
-    def test_ranking_frame_matches_stored_photo(self):
-        image = np.random.default_rng(12).integers(0, 256, (259, 331, 3), dtype=np.uint8)
-        original = image.copy()
-        with tempfile.TemporaryDirectory() as folder:
-            path = str(Path(folder) / "archive.jpg")
-            cv2.imwrite(path, image, [cv2.IMWRITE_JPEG_QUALITY, 10])
-            np.testing.assert_array_equal(ranking_frame(image), cv2.imread(path))
-        np.testing.assert_array_equal(image, original)
-        with patch.dict(os.environ, BEAUTY_RANK_ENABLED="0"):
-            self.assertIsNone(ranking_frame(image))
+    def test_quality_gate(self):
+        im = np.random.default_rng(7).integers(0, 256, (224, 224, 3), dtype=np.uint8)
+        face = SimpleNamespace(kps=_TARGET, det_score=0.9, bbox=[24, 32, 200, 218])
+        with patch("beauty_rank.resources") as model:
+            blurred = cv2.GaussianBlur(im, (0, 0), 12.0)
+            self.assertEqual(rank_face(blurred, face), {"status": "low_quality"})
+            face.bbox = [20, 20, 71, 90]
+            self.assertEqual(rank_face(im, face), {"status": "low_quality"})
+            face.bbox = [20, 20, 140, 170]
+            face.det_score = 0.4
+            self.assertEqual(rank_face(im, face), {"status": "low_quality"})
+            model.assert_not_called()
+
+    def test_portrait_normalization(self):
+        crop = np.random.default_rng(21).integers(0, 256, (224, 224, 3), dtype=np.uint8)
+        original = crop.copy()
+        expected = cv2.resize(crop, (352, 352))
+        jpeg = cv2.imencode(".jpg", expected, [cv2.IMWRITE_JPEG_QUALITY, 10])[1]
+        expected = cv2.resize(cv2.imdecode(jpeg, 1), (224, 224))
+        np.testing.assert_array_equal(live_crop(crop), expected)
+        normalized = normalize_detail(expected)
+        self.assertEqual(normalized.shape, (224, 224, 3))
+        np.testing.assert_array_equal(crop, original)
 
     def test_group_photo(self):
         image = np.random.default_rng(33).integers(0, 256, (251, 466, 3), dtype=np.uint8)
-        faces = [SimpleNamespace(normed_embedding=np.array([1., 0.]), bbox=None,
-                                 kps=_TARGET + [x, 0]) for x in (0, 224)]
+        faces = [SimpleNamespace(normed_embedding=np.array([1., 0.]),
+                                 bbox=np.array([x, 10, x + w, 189]), det_score=0.9,
+                                 kps=_TARGET + [x, 0]) for x, w in ((0, 40), (224, 180))]
+        fake = SimpleNamespace(run=lambda *_: [np.array([[1., 0.]])])
         with patch.object(server, "detect_faces_insightface", return_value=(image, faces)), \
-                patch.object(server, "ranking_frame", wraps=ranking_frame) as frame, \
-                patch.object(server, "rank_face", return_value={"reference": "all"}) as score:
+                patch("beauty_rank.resources", return_value=(fake, {"all": [(100, 2)]})) as load:
             results = server.recognize_insightface(
                 None, ["test"], ["bangdream"], ["mygo"], np.array([[1., 0.]]),
                 np.array([1.]), b"", .5, {"bangdream:mygo"})
         self.assertEqual(len(results), 2)
-        frame.assert_called_once()
-        self.assertEqual(score.call_count, 2)
-        self.assertIs(score.call_args_list[0].args[0], score.call_args_list[1].args[0])
-        np.testing.assert_array_equal(score.call_args.args[0], ranking_frame(image))
+        load.assert_called_once()
+        self.assertEqual(results[0]["beauty_rank"], {"status": "low_quality"})
+        self.assertEqual(results[1]["beauty_rank"]["reference"], "all")
         self.assertTrue(all(r["similarity"] == 1.0 for r in results))
 
     def test_history(self):

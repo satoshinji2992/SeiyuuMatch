@@ -21,7 +21,7 @@ import secrets
 from contextlib import contextmanager
 
 from face_swap import load_inswapper, swap_faces_insightface
-from beauty_rank import HISTORY_JPEG_QUALITY, rank_face, ranking_frame
+from beauty_rank import HISTORY_JPEG_QUALITY, rank_face
 
 try:
     import fcntl
@@ -967,9 +967,6 @@ def recognize_insightface(
     img_h, img_w = img_raw.shape[:2]
 
     results = []
-    # Reuse original landmarks and embeddings. Only the ranking pixels should
-    # match the compressed archive, once per photo even for a group portrait.
-    rank_image = ranking_frame(img_raw) if len(detected_faces) else None
     for face in detected_faces:
         vec = np.asarray(face.normed_embedding, dtype=np.float32)
         if vec.size != feature_db.shape[1] or not np.isfinite(vec).all():
@@ -1071,8 +1068,8 @@ def recognize_insightface(
                 "bbox": bbox,
             }
         )
-        if not easter_egg_triggered and rank_image is not None:
-            rank = rank_face(rank_image, face)
+        if not easter_egg_triggered:
+            rank = rank_face(img_raw, face)
             if rank is not None:
                 result["beauty_rank"] = rank
         results.append(result)

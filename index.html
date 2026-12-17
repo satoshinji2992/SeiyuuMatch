@@ -1921,11 +1921,19 @@
         }
 
         function appendBeautyRank(card, rank, index) {
-            if (!rank) return;
-            const { top_percent: percent, sample_count: count, reference } = rank;
-            if (!Number.isFinite(percent) || percent < 0 || percent > 100 ||
-                !Number.isSafeInteger(count) || count <= 0 ||
-                reference !== 'all') return;
+            if (!rank || typeof rank !== 'object' || Array.isArray(rank)) return;
+            const { status, top_percent: percent, sample_count: count, reference } = rank;
+            let message;
+            if (status === 'low_quality' && percent === undefined) {
+                message = '这张脸太小或不够清晰，暂时无法排名。请从原图裁出单人近照再试。';
+            } else {
+                if (status !== undefined || !Number.isFinite(percent) || percent < 0 || percent > 100 ||
+                    !Number.isSafeInteger(count) || count <= 0 || reference !== 'all') return;
+                message = `
+                    <strong>前 ${percent < 0.1 ? '0.1' : Number(percent.toFixed(1))}%</strong>
+                    共 ${count.toLocaleString('zh-CN')} 张人脸样本
+                `;
+            }
 
             const id = 'beauty-rank-' + index;
             const panel = document.createElement('div');
@@ -1936,10 +1944,7 @@
                 </button>
                 <button type="button" class="rank-help" aria-expanded="false"
                     aria-controls="${id}-help" aria-label="了解颜值排名和样本筛选规则">?</button>
-                <p id="${id}" hidden>
-                    <strong>前 ${percent < 0.1 ? '0.1' : Number(percent.toFixed(1))}%</strong>
-                    共 ${count.toLocaleString('zh-CN')} 张人脸样本
-                </p>
+                <p id="${id}" hidden>${message}</p>
                 <p id="${id}-help" hidden>
                     所有企划的历史样本一起排名，不分性别，双选只计一次。已尽量过滤二次元、玩偶、重度美颜和高 P 照片，化妆照可能保留。
                 </p>

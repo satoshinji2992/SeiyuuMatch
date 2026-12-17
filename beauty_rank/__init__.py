@@ -17,20 +17,18 @@ _TARGET = np.array([[38.2946, 51.6963], [73.5318, 51.5014],
                     [70.7299, 92.2041]], dtype=np.float64) * 2
 
 
-# The reference images were stored as full-frame JPEGs before face alignment.
-# Changing the encoding requires rebuilding the corresponding reference table.
+# Historical crops came from JPEG-10 photos. Match that compression on a
+# fixed-size portrait so an 8px JPEG block never covers more of a small face.
 HISTORY_JPEG_QUALITY = 10
+PORTRAIT_SIZE = 352
 
 
-def ranking_frame(image):
-    if os.getenv("BEAUTY_RANK_ENABLED", "1") == "0":
-        return None
-    try:
-        ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, HISTORY_JPEG_QUALITY])
-        return cv2.imdecode(encoded, cv2.IMREAD_COLOR) if ok else None
-    except cv2.error:
-        _warn_once("JPEG")
-        return None
+def live_crop(aligned):
+    portrait = cv2.resize(aligned, (PORTRAIT_SIZE, PORTRAIT_SIZE))
+    ok, encoded = cv2.imencode(".jpg", portrait, [cv2.IMWRITE_JPEG_QUALITY, HISTORY_JPEG_QUALITY])
+    if not ok:
+        raise ValueError("portrait encoding failed")
+    return cv2.resize(cv2.imdecode(encoded, cv2.IMREAD_COLOR), (224, 224))
 
 
 def align(image, points):
@@ -76,7 +74,15 @@ def resources():
         return None
 
 
+def normalize_detail(crop):
+    """Equalize spatial detail after alignment, shared by live and offline scores."""
+    small = cv2.resize(crop, (80, 80), interpolation=cv2.INTER_AREA)
+    smooth = cv2.GaussianBlur(small, (0, 0), 1.1)
+    return cv2.resize(smooth, (224, 224), interpolation=cv2.INTER_LINEAR)
+
+
 def model_score(session, crop):
+    crop = normalize_detail(crop)
     blob = cv2.dnn.blobFromImage(crop, 1 / 127.5, (224, 224), (127.5,) * 3, swapRB=True)
     attractive, other = session.run(None, {"image": blob})[0][0]
     # Log-odds preserve softmax ordering without losing precision near 0 and 1.
@@ -88,13 +94,30 @@ def _warn_once(kind):
     LOGGER.warning("Optional fan ranking unavailable (%s)", kind)
 
 
+def has_detail(crop):
+    # Measure edges on the original aligned face, before JPEG blocking can
+    # create false edges. Avoid hair and most of the background.
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    roi = cv2.resize(gray, (64, 64), interpolation=cv2.INTER_AREA)[19:54, 12:52]
+    edges = cv2.Laplacian(roi, cv2.CV_32F)[1:-1, 1:-1]
+    return edges.std() >= 0.22 * max(12.0, roi.std())
+
+
 def rank_face(image, face):
     if os.getenv("BEAUTY_RANK_ENABLED", "1") == "0":
         return None
     try:
-        crop = align(image, np.asarray(face.kps))
-        if crop is None:
-            return None
+        # The smallest face in the screened reference has a 52 px short side.
+        x1, y1, x2, y2 = face.bbox
+        width = min(x2, image.shape[1]) - max(x1, 0)
+        height = min(y2, image.shape[0]) - max(y1, 0)
+        if min(width, height) < 52 or face.det_score < 0.55:
+            return {"status": "low_quality"}
+        points = np.asarray(face.kps)
+        source = align(image, points)
+        if source is None or not has_detail(source):
+            return {"status": "low_quality"}
+        crop = live_crop(source)
         # Serialize cold start and CPU inference, including concurrent sync requests.
         with _LOCK:
             loaded = resources()
