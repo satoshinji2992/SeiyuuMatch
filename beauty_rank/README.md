@@ -1,22 +1,24 @@
 # 女声优吃颜值排名
 
-线上使用 [dima806 颜值分类 ViT](https://huggingface.co/dima806/attractive_faces_celebs_detection/tree/0fb9cb3b01d325cb25a0a774f41f2e2ba0cedf45)（权重标注 Apache-2.0）。下载该版本的 model.safetensors，使用 CPU 版 PyTorch、torchvision、transformers 4.56.2、safetensors、onnx、onnxruntime 离线导出。不要把用户原图、特征或逐人得分放进 Git。
+使用 [ICCV 2025 FPEM](https://github.com/Estella-LH/FPEM/tree/c2965425247d7bf8b764d27e4483a06fc7a061e5) 的 `pretrained/fpem_srcc_0.9243.pth`。使用 Git LFS 获取实际权重。导出器校验权重的 SHA-256。原图、特征、逐人得分和权重不进入 Git。
+
+## 离线构建
+
+在独立环境中将上述仓库根目录加入 PYTHONPATH。导出用 Python 3.11、PyTorch 2.14、torchvision 0.29、onnx 1.20、openai-clip 1.0.1、facenet-pytorch 2.6、timm 和 einops。若旧版 clip 依赖 pkg_resources.packaging，可以改用 import packaging, packaging.version。输出目录需预先创建，目标文件不能已存在。
 
 ```sh
-python beauty_rank/export_vit.py /path/to/model.safetensors beauty_rank/beauty-int8.onnx
-```
-
-线上只需原有 OpenCV、NumPy、ONNX Runtime 和导出的权重。首次推理时加载。权重缺失会停用排名，补齐后重启服务。设置 BEAUTY_RANK_ENABLED=0 可以关闭。初始 INT8 文件 SHA256 为 7fb14d4ab1b61e9d739611eafb7d039e03753af0fe59e68cff9cb4dbcac7b87c。
-
-2026-12-18 基准使用所有企划筛选后的 3,413 张人脸。每个人脸编号计一次，双选不重复，重复上传仍分别计入。排名不推断性别，不按企划或性别分组。采用第 0 类与第 1 类的 logit 差，按 0.01 分桶。将本次样本计入，按不低于本次得分的样本占比显示前 X%，同分并列。队列结果含排名，长期历史 JSONL 不写入排名。样本选择、角度和训练集偏好都会影响结果，无法代表真实粉丝群体。
-
-重建时准备经筛选的 CSV（编号），以及同编号的 224×224 五点对齐 PNG。仅当更换模型或刷新基准时执行，并检查直方图以及测试的基准人数。
-
-```sh
+CUDA_VISIBLE_DEVICES="" python beauty_rank/export_fpem.py /path/to/fpem_srcc_0.9243.pth /tmp/build/fpem.onnx
+cp /tmp/build/fpem.onnx /tmp/build/fpem.bin beauty_rank/
 python -m beauty_rank.prepare /path/to/manifest.csv /path/to/crops
 python -m unittest beauty_rank.test_rank
 ```
 
-合照按每张脸单独处理。先在原始识别帧上检查人脸框、检测置信度和对齐后五官区域的局部细节。短边不足 52 像素、检测分低于 0.55 或细节不足时返回 `status: low_quality`，不返回百分位。阈值用于拒绝低质量输入，不能识别所有运动模糊、噪点和遮挡。
+上面命令用于离线副本。部署时将代码、fpem.onnx、fpem.bin 和 all_faces.json 放在一起，先在临时目录跑一次实际推理，再整体替换并重启。不要原地覆盖正在映射的权重。服务器只用 ONNX Runtime CPU，已验证 1.23.2。关闭预打包和内存池，允许多个进程映射同一份权重。固定提示词的向量已在导出时计算，线上不运行文本编码器。
 
-在线先用原图关键点对齐，再将每张人脸单独放到 352 像素方图上模拟 JPEG 10 的历史压缩。历史裁剪已经过存档压缩，不重复执行这一步。两条路径进入 ViT 前统一缩至 80×80，做轻度低通滤波再恢复模型输入尺寸。该流程不改变声优匹配、上传文件或历史照片。修改 `normalize_detail` 后需要重建全量直方图，同步发布代码和基准文件。
+## 评分与存档
+
+先逐脸检查检测分、可见脸框和五官区域细节。短边小于 52 像素、检测分低于 0.55 或细节不足时，返回 low_quality，保留声优匹配。五点对齐后的 224×224 RGB 人脸按 0 到 1 输入模型，两个辅助分支的抗锯齿缩放已写入图。每次只处理一张脸。
+
+2026-12-18 基准使用所有企划筛选后的 3,413 张历史人脸。CSV 按编号去重，双选计一次，重复上传分别计入。不按性别或企划分组。按 0.0001 分桶，前 X% 包含本次样本和所有得分不低于它的历史样本。同分并列。历史直方图在更换模型或样本集时重建。
+
+两条识别路径均使用服务器收到的图像评分，另以 JPEG 85 存档，默认长边上限 1280。旧基准来自低画质存档，画质、姿态、光照和样本来源都会影响排名。新上传不会自动加入基准。长期历史记录不保存逐人排名。

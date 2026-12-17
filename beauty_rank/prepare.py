@@ -7,11 +7,11 @@ from pathlib import Path
 
 import cv2
 
-from . import ROOT, model_score, model_session
+from . import ROOT, SCORE_SCALE, model_score, model_session
 
 
 def aggregate(scores):
-    hist = Counter(round(100 * value) for value in scores)
+    hist = Counter(round(SCORE_SCALE * value) for value in scores)
     if not hist:
         raise ValueError("empty reference group")
     return {"all": sorted(hist.items())}
@@ -36,7 +36,7 @@ if __name__ == "__main__":
     cli.add_argument("csv", type=Path)
     cli.add_argument("crops", type=Path)
     args = cli.parse_args()
-    session = model_session(ROOT / "beauty-int8.onnx")
+    session = model_session(ROOT / "fpem.onnx")
     with args.csv.open(encoding="utf-8-sig", newline="") as stream:
         data = aggregate(score_rows(csv.DictReader(stream), args.crops, session))
     (ROOT / "all_faces.json").write_text(json.dumps(data) + "\n", encoding="utf-8")

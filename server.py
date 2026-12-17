@@ -21,7 +21,7 @@ import secrets
 from contextlib import contextmanager
 
 from face_swap import load_inswapper, swap_faces_insightface
-from beauty_rank import HISTORY_JPEG_QUALITY, rank_face
+from beauty_rank import rank_face
 
 try:
     import fcntl
@@ -70,6 +70,7 @@ os.makedirs(SWAP_SAVED_DIR, exist_ok=True)
 history_lock = threading.Lock()
 RECOGNITION_QUEUE_TIMEOUT = float(os.environ.get("RECOGNITION_QUEUE_TIMEOUT", "30"))
 JOB_QUEUE_MAX_SIZE = int(os.environ.get("JOB_QUEUE_MAX_SIZE", "200"))
+HISTORY_JPEG_QUALITY = 85
 MAX_IMAGE_DIM = int(os.environ.get("MAX_IMAGE_DIM", "1280"))
 MAX_UPLOAD_BYTES = 6 * 1024 * 1024
 MAX_SWAP_UPLOAD_BYTES = int(os.environ.get("MAX_SWAP_UPLOAD_BYTES", str(20 * 1024 * 1024)))

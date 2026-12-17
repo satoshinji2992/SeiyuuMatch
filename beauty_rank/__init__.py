@@ -17,18 +17,7 @@ _TARGET = np.array([[38.2946, 51.6963], [73.5318, 51.5014],
                     [70.7299, 92.2041]], dtype=np.float64) * 2
 
 
-# Historical crops came from JPEG-10 photos. Match that compression on a
-# fixed-size portrait so an 8px JPEG block never covers more of a small face.
-HISTORY_JPEG_QUALITY = 10
-PORTRAIT_SIZE = 352
-
-
-def live_crop(aligned):
-    portrait = cv2.resize(aligned, (PORTRAIT_SIZE, PORTRAIT_SIZE))
-    ok, encoded = cv2.imencode(".jpg", portrait, [cv2.IMWRITE_JPEG_QUALITY, HISTORY_JPEG_QUALITY])
-    if not ok:
-        raise ValueError("portrait encoding failed")
-    return cv2.resize(cv2.imdecode(encoded, cv2.IMREAD_COLOR), (224, 224))
+SCORE_SCALE = 10000
 
 
 def align(image, points):
@@ -61,32 +50,40 @@ def model_session(path):
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    # Let the CPU processes share the file-backed weights without private copies.
+    options.add_session_config_entry("session.disable_prepacking", "1")
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+    options.enable_cpu_mem_arena = False
     return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+
+
+def load_reference(path):
+    tables = json.loads(path.read_text(encoding="utf-8"))
+    # The old ViT table contains signed log odds, not FPEM scores in [1, 5].
+    if not tables.get("all") or not all(
+        type(bucket) is int and SCORE_SCALE <= bucket <= 5 * SCORE_SCALE
+        and type(count) is int and count > 0 for bucket, count in tables["all"]
+    ):
+        raise ValueError("invalid FPEM reference")
+    return tables
 
 
 @lru_cache(maxsize=1)
 def resources():
     try:
-        tables = json.loads((ROOT / "all_faces.json").read_text(encoding="utf-8"))
-        return model_session(ROOT / "beauty-int8.onnx"), tables
+        tables = load_reference(ROOT / "all_faces.json")
+        return model_session(ROOT / "fpem.onnx"), tables
     except Exception as exc:
         LOGGER.warning("Could not load ranking model (%s)", type(exc).__name__)
         return None
 
 
-def normalize_detail(crop):
-    """Equalize spatial detail after alignment, shared by live and offline scores."""
-    small = cv2.resize(crop, (80, 80), interpolation=cv2.INTER_AREA)
-    smooth = cv2.GaussianBlur(small, (0, 0), 1.1)
-    return cv2.resize(smooth, (224, 224), interpolation=cv2.INTER_LINEAR)
-
-
 def model_score(session, crop):
-    crop = normalize_detail(crop)
-    blob = cv2.dnn.blobFromImage(crop, 1 / 127.5, (224, 224), (127.5,) * 3, swapRB=True)
-    attractive, other = session.run(None, {"image": blob})[0][0]
-    # Log-odds preserve softmax ordering without losing precision near 0 and 1.
-    return float(attractive - other)
+    blob = cv2.dnn.blobFromImage(crop, 1 / 255, (224, 224), swapRB=True)
+    score = float(session.run(None, {"image": blob})[0].item())
+    if not np.isfinite(score):
+        raise ValueError("invalid FPEM score")
+    return score
 
 
 @lru_cache(maxsize=16)
@@ -117,14 +114,13 @@ def rank_face(image, face):
         source = align(image, points)
         if source is None or not has_detail(source):
             return {"status": "low_quality"}
-        crop = live_crop(source)
         # Serialize cold start and CPU inference, including concurrent sync requests.
         with _LOCK:
             loaded = resources()
             if loaded is None:
                 return None
             session, tables = loaded
-            bucket = round(100 * model_score(session, crop))
+            bucket = round(SCORE_SCALE * model_score(session, source))
         return percentile(tables["all"], bucket)
     except Exception as exc:
         _warn_once(type(exc).__name__)
