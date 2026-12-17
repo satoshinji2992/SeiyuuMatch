@@ -6,10 +6,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 import server
-from . import ROOT, _TARGET, align, percentile, rank_face
+from . import ROOT, _TARGET, align, percentile, rank_face, ranking_frame
 from .prepare import aggregate, score_rows
 
 
@@ -43,6 +44,34 @@ class RankTests(unittest.TestCase):
             self.assertIsNone(rank_face(im, face))
         with patch.dict(os.environ, BEAUTY_RANK_ENABLED="0"):
             self.assertIsNone(rank_face(im, face))
+
+    def test_ranking_frame_matches_stored_photo(self):
+        image = np.random.default_rng(12).integers(0, 256, (259, 331, 3), dtype=np.uint8)
+        original = image.copy()
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "archive.jpg")
+            cv2.imwrite(path, image, [cv2.IMWRITE_JPEG_QUALITY, 10])
+            np.testing.assert_array_equal(ranking_frame(image), cv2.imread(path))
+        np.testing.assert_array_equal(image, original)
+        with patch.dict(os.environ, BEAUTY_RANK_ENABLED="0"):
+            self.assertIsNone(ranking_frame(image))
+
+    def test_group_photo(self):
+        image = np.random.default_rng(33).integers(0, 256, (251, 466, 3), dtype=np.uint8)
+        faces = [SimpleNamespace(normed_embedding=np.array([1., 0.]), bbox=None,
+                                 kps=_TARGET + [x, 0]) for x in (0, 224)]
+        with patch.object(server, "detect_faces_insightface", return_value=(image, faces)), \
+                patch.object(server, "ranking_frame", wraps=ranking_frame) as frame, \
+                patch.object(server, "rank_face", return_value={"reference": "all"}) as score:
+            results = server.recognize_insightface(
+                None, ["test"], ["bangdream"], ["mygo"], np.array([[1., 0.]]),
+                np.array([1.]), b"", .5, {"bangdream:mygo"})
+        self.assertEqual(len(results), 2)
+        frame.assert_called_once()
+        self.assertEqual(score.call_count, 2)
+        self.assertIs(score.call_args_list[0].args[0], score.call_args_list[1].args[0])
+        np.testing.assert_array_equal(score.call_args.args[0], ranking_frame(image))
+        self.assertTrue(all(r["similarity"] == 1.0 for r in results))
 
     def test_history(self):
         record = {"name": "test", "beauty_rank": {"reference": "all"}}

@@ -17,6 +17,22 @@ _TARGET = np.array([[38.2946, 51.6963], [73.5318, 51.5014],
                     [70.7299, 92.2041]], dtype=np.float64) * 2
 
 
+# The reference images were stored as full-frame JPEGs before face alignment.
+# Changing the encoding requires rebuilding the corresponding reference table.
+HISTORY_JPEG_QUALITY = 10
+
+
+def ranking_frame(image):
+    if os.getenv("BEAUTY_RANK_ENABLED", "1") == "0":
+        return None
+    try:
+        ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, HISTORY_JPEG_QUALITY])
+        return cv2.imdecode(encoded, cv2.IMREAD_COLOR) if ok else None
+    except cv2.error:
+        _warn_once("JPEG")
+        return None
+
+
 def align(image, points):
     if points.shape != (5, 2) or not np.isfinite(points).all():
         return None
