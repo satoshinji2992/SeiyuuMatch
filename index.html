@@ -1925,25 +1925,23 @@
             const { top_percent: percent, sample_count: count, reference } = rank;
             if (!Number.isFinite(percent) || percent < 0 || percent > 100 ||
                 !Number.isSafeInteger(count) || count <= 0 ||
-                !['male', 'female', 'all'].includes(reference)) return;
+                reference !== 'all') return;
 
-            const group = { male: '男性外观组', female: '女性外观组', all: '全部外观组' }[reference];
             const id = 'beauty-rank-' + index;
             const panel = document.createElement('div');
             panel.className = 'beauty-rank';
             panel.innerHTML = `
                 <button type="button" aria-expanded="false" aria-controls="${id}">
-                    看看我在邦多利粉丝里的颜值排名
+                    查看我的女声优吃颜值排名
                 </button>
                 <button type="button" class="rank-help" aria-expanded="false"
                     aria-controls="${id}-help" aria-label="了解颜值排名和样本筛选规则">?</button>
                 <p id="${id}" hidden>
                     <strong>前 ${percent < 0.1 ? '0.1' : Number(percent.toFixed(1))}%</strong>
-                    邦多利 · ${group} · ${count.toLocaleString('zh-CN')} 张人脸样本
+                    共 ${count.toLocaleString('zh-CN')} 张人脸样本
                 </p>
                 <p id="${id}-help" hidden>
-                    参考选过邦多利的历史照片，含默认选择和双选。已尽量过滤二次元、玩偶、重度美颜和高 P 照片，化妆照可能保留。
-                    模型按这张照片打分，在同组照片里排名。分组不确定时和全部样本比较。
+                    所有企划的历史样本一起排名，不分性别，双选只计一次。已尽量过滤二次元、玩偶、重度美颜和高 P 照片，化妆照可能保留。
                 </p>
             `;
             panel.querySelectorAll('button').forEach(button => {

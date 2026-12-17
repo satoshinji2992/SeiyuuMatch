@@ -11,27 +11,24 @@ from . import ROOT, model_score, model_session
 
 
 def aggregate(scores):
-    groups = {"male": Counter(), "female": Counter(), "all": Counter()}
-    for label, value in scores:
-        group = {"男": "male", "女": "female", "待定": None}[label]
-        bucket = round(100 * value)
-        groups["all"][bucket] += 1
-        if group:
-            groups[group][bucket] += 1
-    if not all(groups.values()):
+    hist = Counter(round(100 * value) for value in scores)
+    if not hist:
         raise ValueError("empty reference group")
-    return {name: sorted(hist.items()) for name, hist in groups.items()}
+    return {"all": sorted(hist.items())}
 
 
 def score_rows(rows, crops, session):
+    seen = set()
     for row in rows:
-        if row["作品"] not in {"B", "BL"}:
+        face_id = row["编号"]
+        if face_id in seen:
             continue
-        path = crops / (row["编号"] + ".png")
+        seen.add(face_id)
+        path = crops / (face_id + ".png")
         crop = cv2.imread(str(path))
         if crop is None or crop.shape != (224, 224, 3):
             raise ValueError("missing or invalid aligned crop")
-        yield row["外观"], model_score(session, crop)
+        yield model_score(session, crop)
 
 
 if __name__ == "__main__":
@@ -42,4 +39,4 @@ if __name__ == "__main__":
     session = model_session(ROOT / "beauty-int8.onnx")
     with args.csv.open(encoding="utf-8-sig", newline="") as stream:
         data = aggregate(score_rows(csv.DictReader(stream), args.crops, session))
-    (ROOT / "bangdream.json").write_text(json.dumps(data) + "\n", encoding="utf-8")
+    (ROOT / "all_faces.json").write_text(json.dumps(data) + "\n", encoding="utf-8")

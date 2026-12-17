@@ -811,7 +811,7 @@ def resize_for_longest_edge(img, max_dim):
 def load_insightface():
     from insightface.app import FaceAnalysis
     app = FaceAnalysis(name="buffalo_l", providers=["CPUExecutionProvider"],
-                       allowed_modules=["detection", "recognition", "genderage"])
+                       allowed_modules=["detection", "recognition"])
     app.prepare(ctx_id=0, det_size=(INSIGHTFACE_DET_SIZE, INSIGHTFACE_DET_SIZE))
     return app
 
@@ -1069,7 +1069,7 @@ def recognize_insightface(
             }
         )
         if not easter_egg_triggered:
-            rank = rank_face(img_raw, face, insightface_app)
+            rank = rank_face(img_raw, face)
             if rank is not None:
                 result["beauty_rank"] = rank
         results.append(result)

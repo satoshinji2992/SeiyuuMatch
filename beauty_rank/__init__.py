@@ -2,7 +2,6 @@
 from functools import lru_cache
 import json
 import logging
-import math
 import os
 import threading
 from pathlib import Path
@@ -32,25 +31,12 @@ def align(image, points):
     return cv2.warpAffine(image, mat, (224, 224), borderValue=(127, 127, 127))
 
 
-def reference_group(image, box, session):
-    x1, y1, x2, y2 = map(float, box)
-    scale = 96 / (1.5 * max(x2 - x1, y2 - y1))
-    mat = np.array([[scale, 0., 48 - (x1+x2)*0.5*scale],
-                    [0., scale, 48 - (y1+y2)*0.5*scale]])
-    square = cv2.warpAffine(image, mat, (96, 96))
-    blob = cv2.dnn.blobFromImage(square, swapRB=True)
-    f, m = session.run(None, {"data": blob})[0][0, :2]
-    delta = float(m - f)
-    limit = math.log(0.7 / 0.3)
-    return "male" if delta >= limit else "female" if delta <= -limit else "all"
-
-
-def percentile(hist, bucket, group):
+def percentile(hist, bucket):
     # Include ties and the query itself, so that even the highest score
     # receives a non-zero "top X%" value.
     total = sum(count for _, count in hist)
     above = sum(count for value, count in hist if value >= bucket)
-    return {"reference": group, "sample_count": total,
+    return {"reference": "all", "sample_count": total,
             "top_percent": round(100 * (above + 1) / (total + 1), 3)}
 
 
@@ -67,7 +53,7 @@ def model_session(path):
 @lru_cache(maxsize=1)
 def resources():
     try:
-        tables = json.loads((ROOT / "bangdream.json").read_text(encoding="utf-8"))
+        tables = json.loads((ROOT / "all_faces.json").read_text(encoding="utf-8"))
         return model_session(ROOT / "beauty-int8.onnx"), tables
     except Exception as exc:
         LOGGER.warning("Could not load ranking model (%s)", type(exc).__name__)
@@ -86,14 +72,13 @@ def _warn_once(kind):
     LOGGER.warning("Optional fan ranking unavailable (%s)", kind)
 
 
-def rank_face(image, face, app):
+def rank_face(image, face):
     if os.getenv("BEAUTY_RANK_ENABLED", "1") == "0":
         return None
     try:
         crop = align(image, np.asarray(face.kps))
         if crop is None:
             return None
-        group = reference_group(image, face.bbox, app.models["genderage"].session)
         # Serialize cold start and CPU inference, including concurrent sync requests.
         with _LOCK:
             loaded = resources()
@@ -101,7 +86,7 @@ def rank_face(image, face, app):
                 return None
             session, tables = loaded
             bucket = round(100 * model_score(session, crop))
-        return percentile(tables[group], bucket, group)
+        return percentile(tables["all"], bucket)
     except Exception as exc:
         _warn_once(type(exc).__name__)
         return None
