@@ -21,7 +21,6 @@ import secrets
 from contextlib import contextmanager
 
 from face_swap import load_inswapper, swap_faces_insightface
-from beauty_rank import rank_face
 
 try:
     import fcntl
@@ -132,16 +131,6 @@ def daily_history_file(day):
 
 
 def append_history(item, day):
-    # Both the sync and queue formats contain face dictionaries. Keep ranking
-    # in the recognition response only, without modifying the returned result.
-    item = dict(item)
-    for field in ("faces", "details"):
-        if field in item:
-            item[field] = [
-                {k: v for k, v in face.items() if k != "beauty_rank"}
-                if isinstance(face, dict) else face
-                for face in item[field]
-            ]
     with history_lock:
         with file_lock(HISTORY_LOCK_FILE):
             history_path = daily_history_file(day)
@@ -265,6 +254,12 @@ def read_job_status(job_id):
                     write_job_status(job_id, status)
                 except Exception:
                     pass
+    # Old completed jobs may still contain retired scores. Leave files intact.
+    result = status.get("result")
+    if isinstance(result, dict) and isinstance(result.get("details"), list):
+        for detail in result["details"]:
+            if isinstance(detail, dict):
+                detail.pop("beauty_rank", None)
     return status
 
 
@@ -1069,10 +1064,6 @@ def recognize_insightface(
                 "bbox": bbox,
             }
         )
-        if not easter_egg_triggered:
-            rank = rank_face(img_raw, face)
-            if rank is not None:
-                result["beauty_rank"] = rank
         results.append(result)
     return results
 

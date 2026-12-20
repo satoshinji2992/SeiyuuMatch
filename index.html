@@ -461,56 +461,6 @@
             font-weight: 800;
         }
 
-        .beauty-rank {
-            flex: 0 0 100%;
-            min-width: 0;
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) 40px;
-            align-items: center;
-            gap: 10px;
-            border-top: 1px solid #36364e;
-            padding-top: 14px;
-            font-size: 13px;
-            line-height: 1.65;
-            color: #d6d6e6;
-        }
-
-        .beauty-rank button {
-            min-height: 42px;
-            border-radius: 12px;
-            border: 1px solid #804568;
-            padding: 9px;
-            background: #372039;
-            color: #ffb6d2;
-            font-size: 14px;
-            font-weight: 700;
-            cursor: pointer;
-        }
-
-        .beauty-rank .rank-help {
-            min-height: 40px;
-            border-radius: 50%;
-            border-color: #5a5a7a;
-            background: #101020;
-            color: #d6d6e6;
-        }
-
-        .beauty-rank button:hover,
-        .beauty-rank button[aria-expanded="true"] {
-            border-color: #ff9abb;
-            color: #fff;
-        }
-
-        .beauty-rank p {
-            grid-column: 1 / -1;
-        }
-
-        .beauty-rank strong {
-            display: block;
-            color: #ff9abb;
-            font-size: 23px;
-        }
-
         .big-brother-card {
             position: relative;
             justify-content: center;
@@ -1161,7 +1111,7 @@
     <div id="privacyNotice" class="show" role="dialog" aria-modal="true" aria-labelledby="privacyTitle">
         <div class="privacy-panel">
             <h2 id="privacyTitle">隐私提示</h2>
-            <p><strong>本页面需要把你选择的图片上传到服务器</strong>进行人脸检测、相似度识别和颜值排名计算。</p>
+            <p><strong>本页面需要把你选择的图片上传到服务器</strong>进行人脸检测和相似度识别。</p>
             <p style="color:#ff6b9d;font-weight:700;margin:8px 0">⚠️ 管理员可以在服务器看到你上传的图片，请谨慎上传自己的照片！</p>
             <ul>
                 <li>上传图片会经过 Cloudflare Tunnel 发送到本站服务器。</li>
@@ -1920,45 +1870,6 @@
             swapHint.style.display = showSwap ? 'block' : 'none';
         }
 
-        function appendBeautyRank(card, rank, index) {
-            if (!rank || typeof rank !== 'object' || Array.isArray(rank)) return;
-            const { status, top_percent: percent, sample_count: count, reference } = rank;
-            let message;
-            if (status === 'low_quality' && percent === undefined) {
-                message = '这张脸太小或不够清晰，暂时无法排名。请从原图裁出单人近照再试。';
-            } else {
-                if (status !== undefined || !Number.isFinite(percent) || percent < 0 || percent > 100 ||
-                    !Number.isSafeInteger(count) || count <= 0 || reference !== 'all') return;
-                message = `
-                    <strong>前 ${percent < 0.1 ? '0.1' : Number(percent.toFixed(1))}%</strong>
-                    共 ${count.toLocaleString('zh-CN')} 张人脸样本
-                `;
-            }
-
-            const id = 'beauty-rank-' + index;
-            const panel = document.createElement('div');
-            panel.className = 'beauty-rank';
-            panel.innerHTML = `
-                <button type="button" aria-expanded="false" aria-controls="${id}">
-                    查看我的女声优吃颜值排名
-                </button>
-                <button type="button" class="rank-help" aria-expanded="false"
-                    aria-controls="${id}-help" aria-label="了解颜值排名和样本筛选规则">?</button>
-                <p id="${id}" hidden>${message}</p>
-                <p id="${id}-help" hidden>
-                    所有企划的历史样本一起排名，不分性别，双选只计一次。已尽量过滤二次元、玩偶、重度美颜和高 P 照片，化妆照可能保留。
-                </p>
-            `;
-            panel.querySelectorAll('button').forEach(button => {
-                const content = panel.querySelector('#' + button.getAttribute('aria-controls'));
-                button.addEventListener('click', () => {
-                    content.hidden = !content.hidden;
-                    button.setAttribute('aria-expanded', String(!content.hidden));
-                });
-            });
-            card.appendChild(panel);
-        }
-
         function showResults(faces, details = [], mode = 'default') {
             loading.style.display = 'none';
             results.style.display = 'block';
@@ -2022,7 +1933,6 @@
       </div>
       ${top5Block}
     `;
-                if (!detail.easter_egg) appendBeautyRank(card, detail.beauty_rank, i);
                 results.appendChild(card);
             });
             results.querySelectorAll('.top5-help').forEach(btn => {
